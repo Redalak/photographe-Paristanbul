@@ -997,8 +997,11 @@
             </button>
         </figure>
 
-        <figure class="gal-card" data-full="https://www.stelvision.com/astro/wp-content/uploads/2023/03/Lumi-re-cendr-e-stel_d_de_cuevas-1.jpg" data-title="Instant de lumière" data-sub="Cérémonie">
-            <img src="https://www.stelvision.com/astro/wp-content/uploads/2023/03/Lumi-re-cendr-e-stel_d_de_cuevas-1.jpg" alt="Cérémonie">
+        <!-- Remplacement recommandé -->
+        <figure class="gal-card"
+                data-full="https://images.unsplash.com/photo-1529626455594-4ff0802cfb7e?q=80&w=2000&auto=format&fit=crop"
+                data-title="Instant de lumière" data-sub="Cérémonie">
+            <img src="https://images.unsplash.com/photo-1529626455594-4ff0802cfb7e?q=80&w=900&auto=format&fit=crop" alt="Cérémonie">
             <figcaption class="gal-caption">
                 <strong>Instant de lumière</strong><span>Cérémonie</span>
             </figcaption>
@@ -1319,17 +1322,57 @@
         });
     })();
 </script>
+<script>
+    (() => {
+        // Durcissement global des images (évite certains 403/hotlink)
+        document.querySelectorAll('img').forEach(img => {
+            img.loading = 'lazy';
+            img.decoding = 'async';
+            img.referrerPolicy = 'no-referrer';
+        });
+    })();
+</script>
 
 <!-- WHY Gallery — boucle infinie -->
 <script>
     (() => {
-        if (matchMedia('(prefers-reduced-motion: reduce)').matches) return;
-
         const lanes = document.querySelectorAll('.why__gallery .lane');
         if (!lanes.length) return;
 
+        const FALLBACKS = [
+            'https://images.unsplash.com/photo-1500534314209-a25ddb2bd429?q=80&w=1000&auto=format&fit=crop',
+            'https://images.unsplash.com/photo-1491553895911-0055eca6402d?q=80&w=1000&auto=format&fit=crop',
+            'https://images.unsplash.com/photo-1516637090014-cb1ab0d08fc7?q=80&w=1000&auto=format&fit=crop',
+            'https://images.unsplash.com/photo-1469474968028-56623f02e42e?q=80&w=1000&auto=format&fit=crop'
+        ];
+        const pickFallback = () => FALLBACKS[Math.floor(Math.random()*FALLBACKS.length)];
+        const bust = url => url + (url.includes('?') ? '&' : '?') + 'cb=' + Date.now();
+
+        function useFallback(img){
+            try{
+                img.removeAttribute('srcset');   // évite que le browser reprenne une source cassée
+                img.removeAttribute('sizes');
+            }catch(e){}
+            const fb = bust(pickFallback());
+            console.warn('[IMG fallback]', img.src, '→', fb);
+            img.src = fb;
+        }
+
+        function harden(img){
+            img.setAttribute('referrerpolicy','no-referrer');
+            img.setAttribute('loading','lazy');
+            img.setAttribute('decoding','async');
+
+            // 1) si déjà en erreur au moment où on arrive → fallback immédiat
+            if (img.complete && img.naturalWidth === 0){ useFallback(img); }
+
+            // 2) sinon, écouteurs pour la suite
+            img.addEventListener('error', () => useFallback(img), { once:true });
+        }
+
         const waitImages = el => {
             const imgs = [...el.querySelectorAll('img')];
+            imgs.forEach(harden);
             return imgs.length
                 ? Promise.all(imgs.map(i => (i.complete && i.naturalWidth) ? 1 : new Promise(r => {
                     i.addEventListener('load', r, {once:true});
@@ -1341,88 +1384,32 @@
         lanes.forEach(async lane => {
             await waitImages(lane);
 
-            const originals = [...lane.children];
-            originals.forEach(n => (n.draggable = false));
             const track = document.createElement('div');
-            track.style.willChange = 'transform';
-            track.style.transform = 'translate3d(0,0,0)';
-            track.style.position = 'absolute';
-            track.style.left = '0';
-            track.style.right = '0';
-            track.style.top = '0';
-            track.style.padding = '0';
-            track.style.margin = '0';
+            track.className = 'lane-track';
+            [...lane.children].forEach(n => { n.draggable=false; track.appendChild(n); });
+            lane.innerHTML = ''; lane.appendChild(track);
 
-            originals.forEach(n => {
-                n.style.display = 'block';
-                track.appendChild(n);
-            });
-
-            lane.innerHTML = '';
-            lane.style.position = 'relative';
-            lane.style.overflow = 'hidden';
-            lane.appendChild(track);
-
-            const ensureFill = () => {
-                const need = lane.clientHeight * 2;
-                let safety = 0;
-                while (track.scrollHeight < need && safety < 50) {
-                    const clones = [...track.children].map(n => {
-                        const c = n.cloneNode(true);
-                        c.style.display = 'block';
-                        return c;
-                    });
-                    clones.forEach(c => track.appendChild(c));
-                    safety++;
-                }
-            };
-            ensureFill();
+            const need = lane.clientHeight * 2;
+            let safety = 0;
+            while (track.scrollHeight < need && safety < 50) {
+                [...track.children].forEach(n => {
+                    const c = n.cloneNode(true);
+                    if (c.tagName === 'IMG') harden(c);
+                    track.appendChild(c);
+                });
+                safety++;
+            }
 
             const dirUp = lane.classList.contains('lane--up');
-            const speed = parseFloat(lane.dataset.speed || '26');
+            const seg   = Math.max(1, Math.round(track.scrollHeight/2));
+            const dur   = parseFloat(lane.dataset.speed || '26');
 
-            let y = 0;
-            let playing = true;
-            let last = performance.now();
+            lane.style.setProperty('--seg', seg + 'px');
+            lane.style.setProperty('--dur', dur + 's');
+            lane.style.setProperty('--scroll-name', dirUp ? 'scroll-up' : 'scroll-down');
 
-            lane.addEventListener('mouseenter', () => (playing = false));
-            lane.addEventListener('mouseleave', () => (playing = true));
-
-            const ro = new ResizeObserver(() => {
-                ensureFill();
-            });
-            ro.observe(lane);
-            ro.observe(track);
-
-            const firstH = () => (track.firstElementChild?.getBoundingClientRect().height || 0);
-            const lastH  = () => (track.lastElementChild?.getBoundingClientRect().height || 0);
-
-            function frame(now){
-                const dt = (now - last) / 1000; last = now;
-
-                if (playing && track.children.length) {
-                    const v = speed * dt * (dirUp ? -1 : +1);
-                    y += v;
-
-                    if (dirUp) {
-                        while (-y >= firstH() && track.children.length) {
-                            const h = firstH();
-                            track.appendChild(track.firstElementChild);
-                            y += h;
-                        }
-                    } else {
-                        while (y > 0 && track.children.length) {
-                            const h = lastH();
-                            track.insertBefore(track.lastElementChild, track.firstElementChild);
-                            y -= h;
-                        }
-                    }
-
-                    track.style.transform = `translate3d(0, ${y}px, 0)`;
-                }
-                requestAnimationFrame(frame);
-            }
-            requestAnimationFrame(frame);
+            lane.addEventListener('mouseenter', () => track.style.animationPlayState = 'paused');
+            lane.addEventListener('mouseleave', () => track.style.animationPlayState = 'running');
         });
     })();
 </script>
@@ -1623,6 +1610,29 @@
         }
     })();
 </script>
+<script>
+    (() => {
+        const FALLBACKS = [
+            'https://images.unsplash.com/photo-1500534314209-a25ddb2bd429?q=80&w=1000&auto=format&fit=crop',
+            'https://images.unsplash.com/photo-1491553895911-0055eca6402d?q=80&w=1000&auto=format&fit=crop'
+        ];
+        const fb = () => FALLBACKS[Math.floor(Math.random()*FALLBACKS.length)];
+        const bust = u => u + (u.includes('?') ? '&' : '?') + 'cb=' + Date.now();
 
+        function guard(img){
+            img.referrerPolicy = 'no-referrer';
+            img.loading = 'lazy';
+            img.decoding = 'async';
+            const swap = () => {
+                img.removeAttribute('srcset'); img.removeAttribute('sizes');
+                img.src = bust(fb());
+            };
+            if (img.complete && img.naturalWidth === 0) swap();
+            img.addEventListener('error', swap, {once:true});
+        }
+
+        document.querySelectorAll('img').forEach(guard);
+    })();
+</script>
 </body>
 </html>
